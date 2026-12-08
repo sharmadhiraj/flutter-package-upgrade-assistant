@@ -1,39 +1,44 @@
 # Flutter Package Upgrade Assistant
 
-A Dart script to assist in upgrading Flutter package versions in the `pubspec.yaml` file.
+A Dart script that raises the dependency versions in a Flutter or Dart `pubspec.yaml` to the latest
+on pub.dev. It keeps comments, quotes and `^` as they are, and has no dependencies of its own.
 
-<hr/>
+## Built-in alternative
 
-#### Important Note: Flutter's Built-in Command for Upgrades
+Since Dart 2.12 (Flutter 2.0) you can run:
 
-> With the release of Flutter 2.0, you can upgrade all the packages in your project to the
-> latest major versions by running the following command:
->
-> `flutter pub upgrade --major-versions`
->
-> This built-in command performs much of the functionality that this tool was originally designed to
-> do, making it easier to keep your pubspec.yaml up to date.
+`flutter pub upgrade --major-versions`
 
-<hr/>
+(or `dart pub upgrade --major-versions` in a pure Dart project). It rewrites the constraints in
+`pubspec.yaml` to the latest versions that resolve together with your other dependencies and your SDK
+constraint, so a version blocked by another package is not picked even if pub.dev has a newer one.
 
-#### Prerequisites
+This script does not resolve anything: it shows the newest version on pub.dev for each dependency
+and writes it into the file. Use `--dry-run` to preview first, and `flutter pub get` afterwards to
+see whether the result resolves.
 
-Make sure you have Flutter installed.
+## Use
 
-#### Clone the Repository
+```
+git clone https://github.com/sharmadhiraj/flutter-package-upgrade-assistant.git
+dart flutter-package-upgrade-assistant/main.dart [--dry-run] [path/to/pubspec.yaml or project folder]
+```
 
-`git clone https://github.com/sharmadhiraj/flutter-package-upgrade-assistant.git`
+Without a path it uses `pubspec.yaml` in the current directory.
 
-#### Running the Script
+| Option | Effect |
+|---|---|
+| `--dry-run` | Lists the available updates and leaves the file unchanged |
+| `-h`, `--help` | Shows usage |
 
-Assuming you have Flutter set up, you can run the script either by passing the pubspec.yaml file as
-an argument:
+Only hosted dependencies in `dependencies` and `dev_dependencies` written as `1.2.3` or `^1.2.3`
+are updated. Ranges, `any`, `path`, `git`, `sdk` dependencies and `dependency_overrides` are left
+alone, and the skipped ones are listed in the output.
 
-`dart main.dart path/to/pubspec.yaml`
+## Develop
 
-Or by executing the script from the directory where the pubspec.yaml file exists:
-
-`dart path/to/flutter-package-upgrade-assistant/main.dart`
-
-For more information, visit
-the [GitHub repository](https://github.com/sharmadhiraj/flutter-package-upgrade-assistant).
+```
+dart pub get
+dart analyze --fatal-infos
+dart test
+```

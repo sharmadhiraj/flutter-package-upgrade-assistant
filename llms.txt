@@ -1,0 +1,23 @@
+# Flutter Package Upgrade Assistant
+
+> Dart script that raises hosted dependency versions in a pubspec.yaml to the latest on pub.dev, with a dry-run preview.
+
+## When to use
+
+Use it when you want every plain dependency version in a pubspec.yaml bumped to the newest pub.dev release and the changes previewed first.
+Not for: resolving version conflicts (use `flutter pub upgrade --major-versions`), git or path dependencies, version ranges.
+
+## Run
+
+`dart main.dart [--dry-run] [path/to/pubspec.yaml or project folder]`
+
+## Code
+
+- `main.dart`: arguments, report and file write
+- `lib/pubspec_reader.dart`: `readDependencies`, `applyUpdates`
+- `lib/pub_dev_client.dart`: `PubDevClient.fetchLatestVersion` (pub.dev API)
+- `lib/dependency.dart`: `Dependency`, `isNewerVersion`
+
+## Links
+
+- [README](https://github.com/sharmadhiraj/flutter-package-upgrade-assistant/blob/main/README.md)
