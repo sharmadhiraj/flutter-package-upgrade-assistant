@@ -1,129 +1,84 @@
-import 'dart:convert';
-import 'dart:io';
+import "dart:io";
 
-import 'package.dart';
+import "lib/dependency.dart";
+import "lib/pub_dev_client.dart";
+import "lib/pubspec_reader.dart";
 
-late File pubspecFile;
+const _usage = """
+Usage: dart main.dart [--dry-run] [path/to/pubspec.yaml or project folder]
 
-void main(List<String> args) async {
-  initializePubspecFile(args);
-  final List<Package> packages = extractPackagesFromPubspec();
-  final List<Package> updatedPackages = await fetchLatestVersionsForPackages(
-    packages,
+Raises hosted dependency versions in pubspec.yaml to the latest on pub.dev.
+  --dry-run   Show the available updates without changing the file.
+  -h, --help  Show this message.""";
+
+Future<void> main(List<String> args) async {
+  if (args.contains("-h") || args.contains("--help")) {
+    print(_usage);
+    return;
+  }
+  final dryRun = args.contains("--dry-run");
+  final pubspecFile = _resolvePubspecFile(
+    args.where((arg) => !arg.startsWith("-")).firstOrNull,
   );
-  await updatePubspecFileWithNewVersions(updatedPackages);
+  if (pubspecFile == null) {
+    stderr.writeln("pubspec.yaml not found.\n\n$_usage");
+    exit(1);
+  }
+
+  final lines = pubspecFile.readAsLinesSync();
+  final readResult = readDependencies(lines);
   print(
-    "Package upgrade process completed successfully. Thank you for using the Flutter Package Upgrade Assistant. Please consider rating it on GitHub.",
+    "Checking ${readResult.dependencies.length} dependencies in "
+    "${pubspecFile.path}",
   );
-  print("https://github.com/sharmadhiraj/flutter-package-upgrade-assistant");
-}
 
-List<Package> extractPackagesFromPubspec() {
-  final String dependenciesSection = pubspecFile.readAsStringSync().split(
-    RegExp(r'dependencies:|dev_dependencies:'),
-  )[1];
-  final List<String> dependencies = dependenciesSection.split("\n");
-  final List<Package> packages = [];
-  dependencies.forEach((dependency) {
-    final String cleanedDependency = dependency.trim();
-    if (cleanedDependency.isEmpty ||
-        cleanedDependency == "flutter:" ||
-        cleanedDependency == "sdk: flutter" ||
-        !RegExp(r'^[a-z0-9_]+: .+$').hasMatch(cleanedDependency))
-      return;
-    final List<String> dependencyParts = cleanedDependency.split(":");
-    if (dependencyParts.length != 2) return;
-    packages.add(
-      Package(
-        raw: dependency,
-        name: dependencyParts.first,
-        version: dependencyParts[1].replaceAll("^", "").trim(),
+  final client = PubDevClient();
+  final checked = await Future.wait(
+    readResult.dependencies.map(
+      (dependency) async => dependency.withLatestVersion(
+        await client.fetchLatestVersion(dependency.name),
       ),
-    );
-  });
-  print("Found ${packages.length} packages in pubspec.yaml.");
-  return packages;
-}
+    ),
+  );
+  client.close();
 
-Future<String?> fetchLatestVersionForPackage(String packageName) async {
-  print("Checking for the latest version of the package: $packageName");
-  final Uri url = Uri.parse("https://pub.dev/packages/$packageName");
-  final HttpClient client = HttpClient();
-  try {
-    final HttpClientRequest request = await client.getUrl(url);
-    final HttpClientResponse response = await request.close();
+  final updates = checked.where((dependency) => dependency.hasUpdate).toList();
+  _printReport(updates, readResult.skipped);
+  if (updates.isEmpty || dryRun) return;
 
-    if (response.statusCode == HttpStatus.ok) {
-      String content = await utf8.decodeStream(response);
-      final int startIndex = content.indexOf('class="title') + 14;
-      final int endIndex = content.indexOf("span ", startIndex) - 2;
-      content = content.substring(startIndex, endIndex);
-      content = content.replaceAll("$packageName ", "").trim();
-      print("Latest version of $packageName retrieved: $content");
-      return content;
-    } else {
-      print(
-        "Failed to fetch the latest version for $packageName. Status code: ${response.statusCode}",
-      );
-    }
-  } catch (error) {
-    print(
-      "An error occurred while fetching the latest version for $packageName: $error",
-    );
-  } finally {
-    client.close();
-  }
-  return null;
-}
-
-Future<List<Package>> fetchLatestVersionsForPackages(
-  List<Package> packages,
-) async {
-  final List<Package> updatedPackages = await Future.wait(
-    packages.map((pkg) async {
-      final latest = await fetchLatestVersionForPackage(pkg.name);
-      return pkg.copyWith(newVersion: latest);
-    }),
+  final newline = pubspecFile.readAsStringSync().contains("\r\n")
+      ? "\r\n"
+      : "\n";
+  pubspecFile.writeAsStringSync(
+    "${applyUpdates(lines, updates).join(newline)}$newline",
   );
   print(
-    "Checked ${updatedPackages.length} packages on pub.dev. Found updates for ${updatedPackages.where((pkg) => pkg.hasNewVersion()).length} packages.",
+    "\nUpdated ${updates.length} dependencies. Run `flutter pub get` next.",
   );
-  return updatedPackages;
 }
 
-Future<void> updatePubspecFileWithNewVersions(
-  List<Package> updatedPackages,
-) async {
-  String pubspecContent = pubspecFile.readAsStringSync();
-  for (Package package in updatedPackages) {
-    if (package.hasNewVersion()) {
-      print(
-        "Updating ${package.name} from version ${package.version} to ${package.newVersion}",
-      );
-      pubspecContent = pubspecContent.replaceAll(
-        package.raw,
-        package.getNewVersionRaw(),
-      );
-    }
-  }
-  await pubspecFile.writeAsString(pubspecContent);
-  print("pubspec.yaml updated with the latest package versions.");
+File? _resolvePubspecFile(String? path) {
+  final target = path == null
+      ? "pubspec.yaml"
+      : path.endsWith(".yaml")
+      ? path
+      : "$path/pubspec.yaml";
+  final file = File(target);
+  return file.existsSync() ? file : null;
 }
 
-void initializePubspecFile(List<String> args) {
-  String filePath = "pubspec.yaml";
-  if (args.isNotEmpty) {
-    filePath = args.first;
-    if (!filePath.endsWith("pubspec.yaml")) {
-      filePath = "$filePath/pubspec.yaml".replaceAll("//", "/");
-    }
-    print("Using specified path for pubspec.yaml: $filePath");
+void _printReport(List<Dependency> updates, List<String> skipped) {
+  if (updates.isEmpty) {
+    print("Everything is up to date.");
   } else {
-    print("No path specified. Using the current directory for pubspec.yaml.");
+    print("\nAvailable updates:");
+    for (final update in updates) {
+      print(
+        "  ${update.name}: ${update.constraint} -> ${update.updatedConstraint}",
+      );
+    }
   }
-  pubspecFile = File(filePath);
-  if (!pubspecFile.existsSync()) {
-    print("pubspec.yaml file not found at the specified path: $filePath");
-    exit(0);
+  if (skipped.isNotEmpty) {
+    print("\nSkipped (not a plain version): ${skipped.join(", ")}");
   }
 }
